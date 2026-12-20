@@ -7,10 +7,16 @@
 //! refused with "You logged in from another location". The generated name is
 //! kept in `horizon-player.txt` next to `options.txt` so the same player gets
 //! the same offline UUID (and inventory on a friend's world) every time.
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 pub const FILE: &str = "horizon-player.txt";
 const KEY: &str = "name:";
+
+static KEPT: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
 
 /// StringUtil.isValidPlayerName, plus not empty (the login screen sends at least one character).
 pub fn is_valid(name: &str) -> bool {
@@ -21,6 +27,42 @@ pub fn is_valid(name: &str) -> bool {
 /// thousand pairs is too many for a game that keeps it).
 pub fn generate(seed: u64) -> String {
     format!("Player{:05}", seed % 100_000)
+}
+
+/// Cached variant of [`load_or_create`] so per-frame HUD/UI reads never touch disk repeatedly.
+pub fn cached_or_load(dir: &Path) -> String {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, name)) = kept.as_ref()
+        && *at == dir
+    {
+        return name.clone();
+    }
+    let name = load_or_create(dir);
+    *kept = Some((dir.to_path_buf(), name.clone()));
+    name
+}
+
+/// Save a validated offline player name to `horizon-player.txt` and refresh the cache.
+pub fn save(dir: &Path, name: &str) -> Result<(), String> {
+    if !is_valid(name) {
+        return Err(crate::lang::get_or(
+            "horizon.account.nick.invalid",
+            "Use 1-16 printable ASCII chars without spaces.",
+        ));
+    }
+    let path = dir.join(FILE);
+    let content = format!("{KEY}{name}\n");
+    let tmp = dir.join(format!("{FILE}.tmp"));
+    let written = fs::write(&tmp, &content)
+        .and_then(|()| fs::rename(&tmp, &path))
+        .or_else(|_| {
+            let _ = fs::remove_file(&tmp);
+            fs::write(&path, &content)
+        });
+    written.map_err(|e| format!("Could not save name: {e}"))?;
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    *kept = Some((dir.to_path_buf(), name.to_owned()));
+    Ok(())
 }
 
 /// The name kept in `dir`, created on first use. A file that can't be written
@@ -118,5 +160,19 @@ mod tests {
             assert_eq!(load_or_create(&d), name);
             let _ = fs::remove_dir_all(&d);
         }
+    }
+
+    #[test]
+    fn save_updates_file_and_cache_and_rejects_invalid() {
+        let d = dir("save");
+        save(&d, "Steve_42").unwrap();
+        assert_eq!(fs::read_to_string(d.join(FILE)).unwrap(), "name:Steve_42\n");
+        assert_eq!(cached_or_load(&d), "Steve_42");
+        assert!(save(&d, "").is_err());
+        assert!(save(&d, "bad name").is_err());
+        assert!(save(&d, "ThisNameIsTooLong17").is_err());
+        assert!(save(&d, "имя").is_err());
+        assert_eq!(cached_or_load(&d), "Steve_42");
+        let _ = fs::remove_dir_all(&d);
     }
 }

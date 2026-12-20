@@ -47,6 +47,9 @@ impl Game<'_> {
                 use horizon_client::clipboard::Clipboard;
                 self.clipboard.set(&text);
             }
+            Action::SetPlayerName(name) => {
+                self.options.player_name = Some(name);
+            }
             Action::Play { folder } => self.open_existing_world(&folder)?,
             Action::Create {
                 folder,

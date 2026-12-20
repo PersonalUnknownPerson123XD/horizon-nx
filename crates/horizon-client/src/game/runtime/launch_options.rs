@@ -95,22 +95,12 @@ impl Options {
     /// The HUD asks every frame: reading `horizon-player.txt` each time was ~13% of the
     /// Switch's main-thread waits in a 12-minute profile, on an SD card read.
     pub(super) fn player_name(&self) -> String {
-        static KEPT: std::sync::Mutex<Option<(std::path::PathBuf, String)>> =
-            std::sync::Mutex::new(None);
         self.player_name.clone().unwrap_or_else(|| {
             if std::env::current_dir().is_err() {
                 return horizon_client::offline_name::generate(0);
             }
             let dir = horizon_client::logging::player_dir();
-            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((at, name)) = kept.as_ref()
-                && *at == dir
-            {
-                return name.clone();
-            }
-            let name = horizon_client::offline_name::load_or_create(&dir);
-            *kept = Some((dir, name.clone()));
-            name
+            horizon_client::offline_name::cached_or_load(&dir)
         })
     }
     /// The command line, then what it asks of the process: the game folder, the account.

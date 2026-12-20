@@ -80,7 +80,10 @@ impl Title {
                 if account_button_shown() {
                     let label = match crate::auth::current() {
                         Some(session) => session.name.clone(),
-                        None => lang::get_or("horizon.account.button", "Sign In"),
+                        None => self
+                            .account_player_dir()
+                            .map(|dir| crate::offline_name::cached_or_load(&dir))
+                            .unwrap_or_else(|| lang::get_or("horizon.account.button", "Account")),
                     };
                     buttons.push(b(cx + 2.0, y + 48.0, 98.0, &label, true, ACCOUNT));
                 }
@@ -186,17 +189,46 @@ impl Title {
                     } else {
                         lang::get_or("horizon.account.sign_in", "Sign In")
                     };
-                    vec![
-                        b(left, y, 150.0, &label, true, ACCOUNT_SIGN_IN),
-                        b(
-                            right,
-                            y,
-                            150.0,
-                            &lang::get_or("gui.back", "Back"),
+                    let nick_y = account_nick_y(h, self.message_lines.get());
+                    let buttons_y = nick_y + 38.0;
+                    let mut list = Vec::new();
+                    if cfg!(target_os = "horizon") {
+                        list.push(b(
+                            cx - 1.0,
+                            nick_y,
+                            74.0,
+                            &lang::get_or("horizon.account.nick.keyboard", "Keyboard"),
                             true,
-                            ACCOUNT_BACK,
-                        ),
-                    ]
+                            ACCOUNT_NICK_KB,
+                        ));
+                        list.push(b(
+                            cx + 77.0,
+                            nick_y,
+                            78.0,
+                            &lang::get_or("horizon.account.nick.save", "Save"),
+                            true,
+                            ACCOUNT_NICK_SAVE,
+                        ));
+                    } else {
+                        list.push(b(
+                            cx + 49.0,
+                            nick_y,
+                            106.0,
+                            &lang::get_or("horizon.account.nick.save", "Save Nick"),
+                            true,
+                            ACCOUNT_NICK_SAVE,
+                        ));
+                    }
+                    list.push(b(left, buttons_y, 150.0, &label, true, ACCOUNT_SIGN_IN));
+                    list.push(b(
+                        right,
+                        buttons_y,
+                        150.0,
+                        &lang::get_or("gui.back", "Back"),
+                        true,
+                        ACCOUNT_BACK,
+                    ));
+                    list
                 }
             }
             Mode::Select { worlds, selected } => {

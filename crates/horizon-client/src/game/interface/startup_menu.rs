@@ -865,6 +865,11 @@ impl Loading {
                 use horizon_client::clipboard::Clipboard;
                 self.menu.clipboard.set(&text);
             }
+            Action::SetPlayerName(name) => {
+                if let Some(o) = self.options.as_mut() {
+                    o.player_name = Some(name);
+                }
+            }
             Action::DataPacks { dir, selected } => {
                 let resources = self.vanilla_root.clone();
                 let additional = self.options.as_ref().map_or_else(Vec::new, |options| {

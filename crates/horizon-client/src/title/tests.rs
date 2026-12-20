@@ -3078,4 +3078,28 @@ mod hidden_features {
             Some(vec!["vanilla".to_owned(), "hidden".to_owned()])
         );
     }
+
+    #[test]
+    fn account_screen_edits_and_saves_offline_nickname() {
+        let mut f = Fixture::new();
+        f.title.open_account();
+        assert!(matches!(f.title.mode, Mode::Account));
+        assert!(f.title.has_caret_field());
+        for _ in 0..16 {
+            f.title.backspace();
+        }
+        f.title.type_text("Bad Name");
+        let (action, _) = f.title.confirm_key_size((480.0, 262.0));
+        assert_eq!(action, Action::None);
+        assert!(matches!(f.title.offline_name_status, Some((_, true))));
+
+        for _ in 0..16 {
+            f.title.backspace();
+        }
+        f.title.type_text("Ivan_NX");
+        let (action, _) = f.title.confirm_key_size((480.0, 262.0));
+        assert_eq!(action, Action::SetPlayerName("Ivan_NX".into()));
+        assert!(matches!(f.title.offline_name_status, Some((_, false))));
+        assert_eq!(crate::offline_name::cached_or_load(&f.root), "Ivan_NX");
+    }
 }

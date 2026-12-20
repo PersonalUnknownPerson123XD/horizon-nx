@@ -1370,5 +1370,12 @@
   "horizon.mods.browse.pack_done": "%s %s installed: turn it on in Options > Resource Packs.",
   "horizon.options.vibration_strength": "Vibration Strength",
   "horizon.mods.screen.turn_off": "Turn Off",
-  "horizon.mods.screen.turn_on": "Turn On"
+  "horizon.mods.screen.turn_on": "Turn On",
+  "horizon.account.title": "Account & Nickname",
+  "horizon.account.button": "Account",
+  "horizon.account.nick.label": "Offline Nickname",
+  "horizon.account.nick.keyboard": "Keyboard",
+  "horizon.account.nick.save": "Save",
+  "horizon.account.nick.saved": "Nickname saved!",
+  "horizon.account.nick.invalid": "Use 1-16 printable ASCII chars without spaces."
 }

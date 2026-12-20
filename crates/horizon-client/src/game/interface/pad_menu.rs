@@ -2261,8 +2261,16 @@ impl Game<'_> {
         } else if self.title.is_some() {
             match key {
                 Some(KeyCode::Enter) => {
-                    if let Some(t) = self.title.as_mut() {
-                        t.confirm_edit();
+                    let action = self.title.as_mut().map(|t| {
+                        if matches!(t.mode, horizon_client::title::Mode::Account) {
+                            t.save_offline_name()
+                        } else {
+                            t.confirm_edit();
+                            horizon_client::title::Action::None
+                        }
+                    });
+                    if let Some(horizon_client::title::Action::SetPlayerName(name)) = action {
+                        self.options.player_name = Some(name);
                     }
                 }
                 Some(KeyCode::Backspace) => self.title_edit(None, true),

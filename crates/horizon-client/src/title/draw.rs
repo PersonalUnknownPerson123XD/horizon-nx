@@ -226,7 +226,7 @@ impl Title {
                     .sign_in
                     .as_ref()
                     .map(horizon_client_render::msa::SignIn::state);
-                let (message, _) = account_lines(state.as_ref());
+                let (message, busy) = account_lines(state.as_ref());
                 let mut lines = Vec::new();
                 for (text, color) in &message {
                     if text.is_empty() {
@@ -241,12 +241,43 @@ impl Title {
                 centered(
                     atlas,
                     batch,
-                    &lang::get_or("horizon.account.title", "Microsoft Account"),
+                    &lang::get_or("horizon.account.title", "Account & Nickname"),
                     top,
                     u32::MAX,
                 );
                 for (i, (line, color)) in lines.iter().enumerate() {
                     centered(atlas, batch, line, top + 17.0 + i as f32 * 9.0, *color);
+                }
+                if !busy && crate::auth::current().is_none() {
+                    let y = account_nick_y(h, lines.len());
+                    let rect = account_nick_box(w, y);
+                    batch.text(
+                        atlas,
+                        &lang::get_or("horizon.account.nick.label", "Offline Nickname"),
+                        rect[0],
+                        y - 10.0,
+                        rgba(160, 160, 160, 255),
+                        true,
+                    );
+                    self.caret.borrow_mut().draw(
+                        batch,
+                        atlas,
+                        (OFFLINE_NAME, &self.offline_name_input, 16),
+                        rect,
+                        self.offline_name_focused,
+                        self.started,
+                    );
+                    crate::widgets::name_last_edit_box(|| {
+                        lang::get_or("horizon.account.nick.label", "Offline Nickname")
+                    });
+                    if let Some((msg, is_error)) = &self.offline_name_status {
+                        let color = if *is_error {
+                            rgba(255, 85, 85, 255)
+                        } else {
+                            rgba(85, 255, 85, 255)
+                        };
+                        centered(atlas, batch, msg, y + 24.0, color);
+                    }
                 }
             }
             Mode::Select { worlds, selected } => {

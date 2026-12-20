@@ -196,6 +196,23 @@ pub(super) const ACCOUNT_SIGN_IN: u8 = 151;
 pub(super) const ACCOUNT_SIGN_OUT: u8 = 152;
 pub(super) const ACCOUNT_CANCEL: u8 = 153;
 pub(super) const ACCOUNT_BACK: u8 = 154;
+pub(super) const ACCOUNT_NICK_KB: u8 = 155;
+pub(super) const ACCOUNT_NICK_SAVE: u8 = 156;
+
+/// Layout of the offline nickname row on `Mode::Account`.
+pub(super) fn account_nick_box(w: f32, y: f32) -> [f32; 4] {
+    let cx = (w / 2.0).floor();
+    let width = if cfg!(target_os = "horizon") {
+        150.0
+    } else {
+        200.0
+    };
+    [cx - 155.0, y, width, 20.0]
+}
+
+pub(super) fn account_nick_y(h: f32, message_lines: usize) -> f32 {
+    confirm_top(h, message_lines) + 38.0 + message_lines as f32 * 9.0
+}
 
 /// Whether the title offers the Microsoft account button: on the Switch, where no launcher signs
 /// in (`HORIZON_ACCOUNT_BUTTON=1` shows it elsewhere, to try it).
@@ -551,6 +568,8 @@ pub enum Action {
     OpenUri(String),
     /// `ConfirmLinkScreen.copyToClipboard`.
     CopyText(String),
+    /// The offline player name changed on the Account screen.
+    SetPlayerName(String),
     Play {
         folder: String,
     },
@@ -604,6 +623,11 @@ pub struct Title {
     message_lines: Cell<usize>,
     /// The account screen's sign-in under way (`msa`); dropping it cancels it.
     sign_in: Option<horizon_client_render::msa::SignIn>,
+    /// Editable offline nickname draft on `Mode::Account`.
+    offline_name_input: String,
+    offline_name_focused: bool,
+    /// `(message, is_error)` shown below the offline nickname field after saving.
+    offline_name_status: Option<(String, bool)>,
     /// The SafetyScreen's checkbox as last drawn: x, y, width, height.
     warning_check: Cell<[f32; 4]>,
     /// The bottom notice's `PlainTextButton` as last drawn: x, y, width, height.
@@ -1014,6 +1038,58 @@ impl Title {
         }
         self.rule_registry = registry;
     }
+    fn account_player_dir(&self) -> Option<PathBuf> {
+        crate::logging::player_dir_override()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                self.saves
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+            })
+    }
+    fn account_can_edit_offline_name(&self) -> bool {
+        let state = self
+            .sign_in
+            .as_ref()
+            .map(horizon_client_render::msa::SignIn::state);
+        let (_, busy) = account_lines(state.as_ref());
+        !busy && crate::auth::current().is_none()
+    }
+    fn shows_offline_name_editor(&self) -> bool {
+        matches!(self.mode, Mode::Account) && self.account_can_edit_offline_name()
+    }
+    fn open_account(&mut self) {
+        self.sign_in = None;
+        self.offline_name_status = None;
+        self.offline_name_input = self
+            .account_player_dir()
+            .map(|dir| crate::offline_name::cached_or_load(&dir))
+            .unwrap_or_default();
+        self.offline_name_focused = crate::auth::current().is_none();
+        self.focused_button = None;
+        self.mode = Mode::Account;
+    }
+    pub fn save_offline_name(&mut self) -> Action {
+        let Some(dir) = self.account_player_dir() else {
+            return Action::None;
+        };
+        let candidate = self.offline_name_input.trim().to_owned();
+        match crate::offline_name::save(&dir, &candidate) {
+            Ok(()) => {
+                self.offline_name_input = candidate.clone();
+                self.offline_name_status = Some((
+                    lang::get_or("horizon.account.nick.saved", "Nickname saved!"),
+                    false,
+                ));
+                Action::SetPlayerName(candidate)
+            }
+            Err(err) => {
+                self.offline_name_status = Some((err, true));
+                Action::None
+            }
+        }
+    }
     /// Names the player for the `<NAME> IS YOU` splash; `name` is only asked for when that splash was rolled.
     pub fn with_user(mut self, name: impl FnOnce() -> String) -> Self {
         if self.splash_you {
@@ -1057,6 +1133,9 @@ impl Title {
             realms_create: None,
             message_lines: Cell::new(1),
             sign_in: None,
+            offline_name_input: String::new(),
+            offline_name_focused: false,
+            offline_name_status: None,
             warning_check: Cell::new([0.0; 4]),
             credits_button: Cell::new([0.0; 4]),
             allows_multiplayer: true,
@@ -2647,32 +2726,59 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 Action::None
             }
             (Mode::Main, Some(ACCOUNT)) => {
-                self.sign_in = None;
-                self.mode = Mode::Account;
+                self.open_account();
                 Action::None
             }
             (Mode::Account, Some(ACCOUNT_SIGN_IN)) => {
-                if let Some(dir) = self.saves.parent() {
-                    self.sign_in =
-                        Some(horizon_client_render::msa::SignIn::start(dir.to_path_buf()));
+                self.offline_name_focused = false;
+                if let Some(dir) = self.account_player_dir() {
+                    self.sign_in = Some(horizon_client_render::msa::SignIn::start(dir));
                 }
                 Action::None
             }
             (Mode::Account, Some(ACCOUNT_SIGN_OUT)) => {
-                if let Some(dir) = self.saves.parent() {
-                    horizon_client_render::msa::sign_out(dir);
+                if let Some(dir) = self.account_player_dir() {
+                    horizon_client_render::msa::sign_out(&dir);
+                    self.offline_name_input = crate::offline_name::cached_or_load(&dir);
                 }
                 self.sign_in = None;
+                self.offline_name_status = None;
+                self.offline_name_focused = true;
                 Action::None
             }
             (Mode::Account, Some(ACCOUNT_CANCEL)) => {
                 // Dropping the sign-in cancels it.
                 self.sign_in = None;
+                self.offline_name_focused = crate::auth::current().is_none();
                 Action::None
             }
             (Mode::Account, Some(ACCOUNT_BACK)) => {
                 self.sign_in = None;
+                self.offline_name_focused = false;
+                self.offline_name_status = None;
                 self.mode = Mode::Main;
+                Action::None
+            }
+            (Mode::Account, Some(ACCOUNT_NICK_KB)) => {
+                #[cfg(target_os = "horizon")]
+                {
+                    if let Some(text) = horizon_nx::software_keyboard(&self.offline_name_input) {
+                        self.offline_name_input = text.trim().chars().take(16).collect();
+                        return self.save_offline_name();
+                    }
+                }
+                self.offline_name_focused = true;
+                Action::None
+            }
+            (Mode::Account, Some(ACCOUNT_NICK_SAVE)) => self.save_offline_name(),
+            (Mode::Account, None) => {
+                if self.shows_offline_name_editor() {
+                    let [bx, by, bw, bh] =
+                        account_nick_box(w, account_nick_y(h, self.message_lines.get()));
+                    self.offline_name_focused = crate::ui::hovered((x, y), bx, by, bw, bh);
+                } else {
+                    self.offline_name_focused = false;
+                }
                 Action::None
             }
             (Mode::BanNotice(_), Some(id @ 120..=122)) => {
@@ -3136,10 +3242,17 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if self.rules.get_mut().is_some() {
             return None;
         }
+        let offline_edit = self.offline_name_focused && self.account_can_edit_offline_name();
         match &mut self.mode {
             Mode::Multiplayer(screen) => screen.focused_text(),
             Mode::Realms(screen) => screen.focused_text(),
-            mode => caret_field(mode, self.search_focused, &mut self.search),
+            mode => caret_field(
+                mode,
+                self.search_focused,
+                &mut self.search,
+                offline_edit,
+                &mut self.offline_name_input,
+            ),
         }
     }
     /// Whether the focused field edits at its cursor.
@@ -3148,7 +3261,15 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if let Some(rules) = self.rules.get_mut() {
             return rules.typing();
         }
-        caret_field(&mut self.mode, self.search_focused, &mut self.search).is_some()
+        let offline_edit = self.offline_name_focused && self.account_can_edit_offline_name();
+        caret_field(
+            &mut self.mode,
+            self.search_focused,
+            &mut self.search,
+            offline_edit,
+            &mut self.offline_name_input,
+        )
+        .is_some()
     }
     /// Edit the focused field through its `EditBox`; false when there is none.
     fn edit_field(&mut self, f: impl FnOnce(&mut crate::ui::EditBox)) -> bool {
@@ -3156,15 +3277,24 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             rules.edit(f);
             return rules.typing();
         }
-        let Some((id, value, max)) =
-            caret_field(&mut self.mode, self.search_focused, &mut self.search)
-        else {
+        let offline_edit = self.offline_name_focused && self.account_can_edit_offline_name();
+        let Some((id, value, max)) = caret_field(
+            &mut self.mode,
+            self.search_focused,
+            &mut self.search,
+            offline_edit,
+            &mut self.offline_name_input,
+        ) else {
             return false;
         };
         let before = value.clone();
         self.caret.get_mut().edit(id, value, max, f);
         if *value != before {
-            self.search_changed();
+            if id == OFFLINE_NAME {
+                self.offline_name_status = None;
+            } else {
+                self.search_changed();
+            }
         }
         true
     }
@@ -3217,6 +3347,9 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             Mode::CreateBuffet { buffet, .. } if buffet.query_focused => {
                 Some(buffet::search_box(w))
             }
+            Mode::Account if self.offline_name_focused && self.shows_offline_name_editor() => Some(
+                account_nick_box(w, account_nick_y(h, self.message_lines.get())),
+            ),
             _ => None,
         }
     }
@@ -3239,7 +3372,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if !crate::ui::hovered((x, y), fx, fy, fw, fh) {
             return;
         }
-        if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+        let offline_edit = self.offline_name_focused && self.account_can_edit_offline_name();
+        if let Some(field) = caret_field(
+            &mut self.mode,
+            self.search_focused,
+            &mut self.search,
+            offline_edit,
+            &mut self.offline_name_input,
+        ) {
             self.caret.get_mut().press(atlas, field, rect, x, shift);
         }
     }
@@ -3248,7 +3388,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if self.rules.get_mut().is_some() {
             return;
         }
-        if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+        let offline_edit = self.offline_name_focused && self.account_can_edit_offline_name();
+        if let Some(field) = caret_field(
+            &mut self.mode,
+            self.search_focused,
+            &mut self.search,
+            offline_edit,
+            &mut self.offline_name_input,
+        ) {
             self.caret.get_mut().drag(atlas, field, x);
         }
     }
@@ -3288,6 +3435,13 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if matches!(self.mode, Mode::Edit { .. }) && self.focused_button.is_none() {
             self.confirm_edit();
             return (Action::None, true);
+        }
+        if matches!(self.mode, Mode::Account)
+            && self.offline_name_focused
+            && self.shows_offline_name_editor()
+            && self.focused_button.is_none()
+        {
+            return (self.save_offline_name(), true);
         }
         if self.list_focused() && self.focused_button.is_none() {
             let action = self.join_selected();
@@ -3426,6 +3580,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let (w, h) = size;
         let buttons = self.buttons(w, h);
         let enabled: Vec<u8> = buttons.iter().filter(|b| b.enabled).map(|b| b.id).collect();
+        let account_can_edit = self.account_can_edit_offline_name();
 
         match &mut self.mode {
             Mode::Select { .. } => {
@@ -3487,6 +3642,33 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 }
             }
             Mode::Edit { focused, .. } => {
+                if *focused {
+                    *focused = false;
+                    self.focused_button = if reverse {
+                        enabled.last().copied()
+                    } else {
+                        enabled.first().copied()
+                    };
+                } else if let Some(cur) = self.focused_button {
+                    if let Some(pos) = enabled.iter().position(|&id| id == cur) {
+                        if !reverse && pos + 1 < enabled.len() {
+                            self.focused_button = Some(enabled[pos + 1]);
+                        } else if reverse && pos > 0 {
+                            self.focused_button = Some(enabled[pos - 1]);
+                        } else {
+                            self.focused_button = None;
+                            *focused = true;
+                        }
+                    } else {
+                        self.focused_button = None;
+                        *focused = true;
+                    }
+                } else {
+                    *focused = true;
+                }
+            }
+            Mode::Account if account_can_edit => {
+                let focused = &mut self.offline_name_focused;
                 if *focused {
                     *focused = false;
                     self.focused_button = if reverse {
@@ -3698,6 +3880,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         match &mut self.mode {
             Mode::Select { .. } => self.search_focused = false,
             Mode::Edit { focused, .. } => *focused = false,
+            Mode::Account => self.offline_name_focused = false,
             Mode::Create { focus, .. } => *focus = 2,
             _ => {}
         }
@@ -3980,6 +4163,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             Mode::Account => {
                 // Dropping the sign-in cancels it.
                 self.sign_in = None;
+                self.offline_name_focused = false;
+                self.offline_name_status = None;
                 self.mode = Mode::Main;
             }
             Mode::ConfirmUpdate { .. } => self.mode = Mode::Main,
@@ -4117,6 +4302,7 @@ const EDIT_NAME: crate::clipboard::FieldId = ("world.edit-name", 0);
 const WORLD_NAME: crate::clipboard::FieldId = ("world.name", 0);
 const WORLD_SEED: crate::clipboard::FieldId = ("world.seed", 0);
 const FLAT_SHARE: crate::clipboard::FieldId = ("world.flat-share", 0);
+const OFFLINE_NAME: crate::clipboard::FieldId = ("account.offline-name", 0);
 /// The focused field of the world screens and the server screens: the list's
 /// search, a world name or seed, or Add Server, Direct Connection and Join a
 /// Friend.
@@ -4124,9 +4310,12 @@ fn caret_field<'a>(
     mode: &'a mut Mode,
     search_focused: bool,
     search: &'a mut String,
+    offline_name_focused: bool,
+    offline_name: &'a mut String,
 ) -> Option<(crate::clipboard::FieldId, &'a mut String, usize)> {
     match mode {
         Mode::Select { .. } if search_focused => Some((SEARCH, search, 50)),
+        Mode::Account if offline_name_focused => Some((OFFLINE_NAME, offline_name, 16)),
         Mode::Edit {
             name,
             focused: true,

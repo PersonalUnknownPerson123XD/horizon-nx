@@ -1370,5 +1370,12 @@
   "horizon.mods.browse.pack_done": "%s %s установлен: включите его в «Настройки» > «Наборы ресурсов».",
   "horizon.options.vibration_strength": "Сила вибрации",
   "horizon.mods.screen.turn_off": "Выключить",
-  "horizon.mods.screen.turn_on": "Включить"
+  "horizon.mods.screen.turn_on": "Включить",
+  "horizon.account.title": "Аккаунт и никнейм",
+  "horizon.account.button": "Аккаунт",
+  "horizon.account.nick.label": "Оффлайн-никнейм",
+  "horizon.account.nick.keyboard": "Клавиатура",
+  "horizon.account.nick.save": "Сохранить",
+  "horizon.account.nick.saved": "Никнейм сохранён!",
+  "horizon.account.nick.invalid": "1–16 печатных ASCII-символов без пробелов."
 }
